@@ -47,6 +47,15 @@ const DIAGRAM = "```mermaid\ngraph TD\nA-->B\n```";
 const FINISHED = { phase: "complete", closed: true, messagePhase: "complete" } as const;
 
 describe("splitting registered code fences out of Markdown", () => {
+  it("reuses a long document without reusing another registry's rendered elements", () => {
+    const text = DIAGRAM + "\n\n" + "more prose ".repeat(120);
+    expect(fences(split(text))).toHaveLength(1);
+    expect(fences(split(text, { registry: registryFor(["mermaid"], () => false) }))).toHaveLength(
+      0,
+    );
+    expect(fences(split(text))).toHaveLength(1);
+  });
+
   it("cuts only registered fences", () => {
     const source = `First.\n\n\`\`\`ts\nconst n = 1;\n\`\`\`\n\n${DIAGRAM}\n\n> Last.`;
 

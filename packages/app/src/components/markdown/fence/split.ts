@@ -4,12 +4,25 @@ import type { ReactElement } from "react";
 import type { MarkdownPhase } from "@/hooks/use-revealed-text";
 import { endsInOpenFence } from "../streaming-stabilize";
 import { markdownAfterFence, type CutFence, type FenceContainer } from "./after-fence";
-import { parseFences } from "./closing-lines";
+import { LRUCache } from "@/utils/lru-cache";
+import { parseFences, type ParsedFences } from "./closing-lines";
 import { codeFencePhase, normalizeLanguage, type CodeFenceRegistry } from "./registry";
 
 export type CodeFenceSegment =
   | { kind: "markdown"; key: string; source: string }
   | { kind: "fence"; key: string; element: ReactElement };
+
+// Only retain immutable parse results. A plugin renderer and its React elements belong
+// to the current registry and message, even when two turns have identical Markdown.
+const recentDiagrams = new LRUCache<string, ParsedFences>(8);
+
+function parseCompletedDiagrams(markdown: string): ParsedFences {
+  const cached = recentDiagrams.get(markdown);
+  if (cached) return cached;
+  const parsed = parseFences(markdown);
+  recentDiagrams.set(markdown, parsed);
+  return parsed;
+}
 
 const POSSIBLE_FENCE_LABEL = /(?:`{3,}|~{3,})[ \t]*([^ \t\r\n]+)/g;
 
@@ -55,7 +68,14 @@ export function splitCodeFences(
   const whole: CodeFenceSegment[] = [{ kind: "markdown", key: "markdown:start", source: markdown }];
   if (!opensFenceIn(markdown, registry.languages())) return whole;
 
-  const { tree, closingLines } = parse(markdown);
+  const reuse =
+    parse === parseFences &&
+    !streaming &&
+    messagePhase === "complete" &&
+    markdown.length >= 1024 &&
+    markdown.length <= 64000 &&
+    /mermaid/i.test(markdown);
+  const { tree, closingLines } = reuse ? parseCompletedDiagrams(markdown) : parse(markdown);
   const segments: CodeFenceSegment[] = [];
   const definitions = new Map<string, Definition>();
   const inOpenFence = streaming && endsInOpenFence(markdown);

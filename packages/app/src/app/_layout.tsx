@@ -75,6 +75,7 @@ import { WorkspaceSwitchDeck } from "@/mobile-panels/switch-cover";
 import { ProviderSettingsHost } from "@/components/provider-settings-host";
 import { WorkspaceSetupDialog } from "@/components/workspace-setup-dialog";
 import { WorkspaceShortcutTargetsSubscriber } from "@/components/workspace-shortcut-targets-subscriber";
+import { MermaidPreviewWorker } from "@/components/markdown/fence/mermaid/preview-worker";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
@@ -919,6 +920,7 @@ function RootOverlayProviders({ children }: { children: ReactNode }) {
         <DragProvider>
           <BottomSheetModalProvider>
             {children}
+            <MermaidPreviewWorker />
             <WorkspaceTabCloseErrorToasts />
             <DictationToasts />
           </BottomSheetModalProvider>

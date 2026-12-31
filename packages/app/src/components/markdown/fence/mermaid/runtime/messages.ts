@@ -7,6 +7,7 @@ export interface MermaidRuntimeRenderMessage {
   colorScheme: DiagramColorScheme;
   interactive: boolean;
   thinGanttLabels?: boolean;
+  snapshot?: boolean;
 }
 
 export type MermaidRuntimeMessage =
@@ -16,6 +17,7 @@ export type MermaidRuntimeMessage =
       revision: number;
       source: string;
       colorScheme: DiagramColorScheme;
+      preview?: string;
     } & DiagramDimensions)
   | { type: "renderError"; revision: number };
 
@@ -48,6 +50,7 @@ export function parseMermaidRuntimeRenderMessage(
     colorScheme: value.colorScheme,
     interactive: value.interactive,
     ...(value.thinGanttLabels === true ? { thinGanttLabels: true } : {}),
+    ...(value.snapshot === true ? { snapshot: true } : {}),
   };
 }
 
@@ -83,6 +86,9 @@ export function parseMermaidRuntimeMessage(value: unknown): MermaidRuntimeMessag
       colorScheme: value.colorScheme,
       height: value.height,
       width: value.width,
+      ...(typeof value.preview === "string" && value.preview.startsWith("data:image/png;base64,")
+        ? { preview: value.preview }
+        : {}),
     };
   }
   return null;

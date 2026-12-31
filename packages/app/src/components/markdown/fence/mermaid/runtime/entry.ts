@@ -1,4 +1,5 @@
 import mermaid from "mermaid";
+import { adaptDarkFills, diagramLayouts, flowchartConfig } from "./flowchart";
 import {
   parseMermaidRuntimeRenderMessage,
   type MermaidRuntimeMessage,
@@ -21,7 +22,11 @@ function sendToHost(message: MermaidRuntimeMessage): void {
   }
 }
 
-function initializeMermaid(colorScheme: "light" | "dark"): void {
+mermaid.registerLayoutLoaders(diagramLayouts);
+// Initialize the built-in type detectors before the first request.
+mermaid.initialize({ startOnLoad: false });
+
+function initializeMermaid(colorScheme: "light" | "dark", flowchart: boolean): void {
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
@@ -43,6 +48,7 @@ function initializeMermaid(colorScheme: "light" | "dark"): void {
     // A gantt chart takes the width of the element it renders in, which is the oversized staging
     // container. Keep it as wide as this frame, which on native is the message column.
     gantt: { useWidth: document.body.clientWidth },
+    ...(flowchart ? flowchartConfig(colorScheme) : {}),
   });
 }
 
@@ -113,18 +119,53 @@ function thinGanttLabels(svg: SVGSVGElement): void {
   }
 }
 
+// Rasterize only inline native previews. The interactive viewer still owns the vector SVG.
+async function snapshot(svg: SVGSVGElement, size: DiagramSize): Promise<string | undefined> {
+  const { width, height } = size;
+  const scale = Math.min(
+    2,
+    4096 / Math.max(width, height),
+    Math.sqrt(3_000_000 / (width * height)),
+  );
+  const image = new Image();
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  try {
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.style.width = `${canvas.width}px`;
+    clone.style.height = `${canvas.height}px`;
+    clone.style.maxWidth = "none";
+    clone.style.maxHeight = "none";
+    image.src =
+      "data:image/svg+xml;charset=utf-8," +
+      encodeURIComponent(new XMLSerializer().serializeToString(clone));
+    await image.decode();
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const uri = canvas.toDataURL("image/png");
+    return uri.length < 4_000_000 ? uri : undefined;
+  } catch {
+    // An SVG that cannot be drawn to canvas keeps the original WebView presentation.
+    return undefined;
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
 async function render(message: MermaidRuntimeRenderMessage): Promise<void> {
   try {
-    initializeMermaid(message.colorScheme);
     const staging = document.getElementById("staging");
     if (!staging) {
       throw new Error("Missing Mermaid staging container");
     }
-    const { svg } = await mermaid.render(
-      `paseo-mermaid-${message.revision}`,
-      message.source,
-      staging,
-    );
+    const id = `paseo-mermaid-${message.revision}`;
+    const isFlowchart = mermaid
+      .detectType(message.source, { flowchart: { defaultRenderer: "dagre-wrapper" } })
+      .startsWith("flowchart");
+    initializeMermaid(message.colorScheme, isFlowchart);
+    const { svg } = await mermaid.render(id, message.source, staging);
     if (message.revision !== latestRevision) {
       return;
     }
@@ -136,14 +177,18 @@ async function render(message: MermaidRuntimeRenderMessage): Promise<void> {
     host.innerHTML = svg;
     const element = host.querySelector("svg");
     if (element) {
+      if (isFlowchart && message.colorScheme === "dark") adaptDarkFills(element);
       stretchToFrame(element);
       if (message.thinGanttLabels && mermaid.detectType(message.source) === "gantt") {
         thinGanttLabels(element);
       }
     }
     const size = measureDiagram(host, element);
+    const preview = message.snapshot && element ? await snapshot(element, size) : undefined;
+    if (message.revision !== latestRevision) return;
     sendToHost({
       type: "rendered",
+      ...(preview ? { preview } : {}),
       revision: message.revision,
       source: message.source,
       colorScheme: message.colorScheme,

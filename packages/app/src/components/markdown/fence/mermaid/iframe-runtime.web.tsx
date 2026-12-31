@@ -17,7 +17,7 @@ interface MermaidIframeRuntimeProps {
   onRenderFailed: (revision: number) => void;
 }
 
-// The embedded runtime is ~3.4 MiB. Loading it through `import()` keeps it out of the web entry
+// The embedded runtime includes Mermaid and ELK. Loading it through `import()` keeps it out of the web entry
 // chunk (Cloudflare Pages rejects files over 25 MiB); Metro emits it as its own async chunk.
 let loadedRuntimeHtml: string | null = null;
 let runtimeHtmlLoad: Promise<string> | null = null;

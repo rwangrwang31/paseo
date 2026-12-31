@@ -13,7 +13,7 @@ import type { MarkdownFenceRendererProps } from "./types";
 import { MermaidFullscreenViewer } from "./fullscreen-viewer.web";
 import { MermaidIframeRuntime, type MermaidRenderedMessage } from "./iframe-runtime.web";
 import { useMermaidRenderModel } from "./use-render-model";
-import { getDiagramBoxStyle } from "./presentation";
+import { getDiagramPreviewStyle } from "./presentation";
 
 interface MermaidFenceHostImplProps extends MarkdownFenceRendererProps {
   colorScheme?: "light" | "dark";
@@ -58,7 +58,6 @@ function MermaidFenceHostImpl({
   const visible = state.visible;
   const canShowDiagram = visible !== null && hasRuntimeContent;
   const diagramVisible = canShowDiagram && !showSource;
-  const runtimeHeight = Math.max(visible?.height ?? 240, 1);
   const actions = useMemo(
     () => [
       {
@@ -75,20 +74,16 @@ function MermaidFenceHostImpl({
     ],
     [openFullscreen, showSourcePress, t],
   );
-  const diagramStyle = useMemo(
-    () => [
-      getDiagramBoxStyle(textStyle),
-      containerStyle,
-      { height: Math.min(runtimeHeight, MAX_PREVIEW_HEIGHT), minHeight: MIN_DIAGRAM_BOX_HEIGHT },
-    ],
-    [runtimeHeight, textStyle],
-  );
   const diagramSize = useMemo(
     () =>
       hasRuntimeContent && visible
         ? { width: visible.width, height: visible.height }
         : { width: Math.max(containerWidth, 1), height: MEASURING_HEIGHT },
     [containerWidth, hasRuntimeContent, visible],
+  );
+  const diagramStyle = useMemo(
+    () => [containerStyle, getDiagramPreviewStyle(diagramSize)],
+    [diagramSize],
   );
   const sourceVisible = !diagramVisible;
   // A visible diagram stands in for its fence, so copying the surrounding block takes
@@ -162,7 +157,6 @@ const MEASURING_HEIGHT = 240;
  * with `overflow: hidden`, so a shorter box leaves the buttons half-clipped and unclickable.
  */
 const MIN_DIAGRAM_BOX_HEIGHT = 56;
-const MAX_PREVIEW_HEIGHT = 480;
 const hostStyle: ViewStyle = { position: "relative" };
 const boundaryStyle: React.CSSProperties = { display: "contents" };
 const sourceContainerStyle: ViewStyle = { position: "relative" };
@@ -172,6 +166,7 @@ const sourceContainerStyle: ViewStyle = { position: "relative" };
  * box collapses and the diagram is scaled down to fit a couple of pixels. Size it from the height.
  */
 const containerStyle: ViewStyle = {
+  minHeight: MIN_DIAGRAM_BOX_HEIGHT,
   flexBasis: "auto",
   flexGrow: 0,
   flexShrink: 0,

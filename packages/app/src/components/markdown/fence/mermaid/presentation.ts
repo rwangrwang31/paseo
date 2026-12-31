@@ -1,11 +1,11 @@
-import type { TextStyle, ViewStyle } from "react-native";
+import type { ViewStyle } from "react-native";
+import type { DiagramDimensions } from "./render-model";
 
-export function getDiagramBoxStyle(style: TextStyle): ViewStyle {
+// Let tall diagrams extend the message. Fit the column width without upscaling small diagrams.
+export function getDiagramPreviewStyle({ width, height }: DiagramDimensions): ViewStyle {
   return {
-    backgroundColor: style.backgroundColor,
-    borderColor: style.borderColor,
-    borderRadius: style.borderRadius,
-    borderWidth: style.borderWidth,
-    padding: style.padding,
+    width: "100%",
+    aspectRatio: Math.max(width, 1) / Math.max(height, 1),
+    maxHeight: Math.max(height, 1),
   };
 }

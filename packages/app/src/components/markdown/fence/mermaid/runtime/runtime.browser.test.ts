@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { getDiagramPreviewStyle } from "../presentation";
 import { mermaidRuntimeHtml } from "./html.gen";
 import { parseMermaidRuntimeMessage, type MermaidRuntimeMessage } from "./messages";
 
@@ -59,7 +60,7 @@ function renderedSize(message: MermaidRuntimeMessage): { height: number; width: 
 
 function render(
   frame: HTMLIFrameElement,
-  input: { revision: number; source: string },
+  input: { revision: number; source: string; colorScheme?: "dark" | "light"; snapshot?: boolean },
 ): Promise<MermaidRuntimeMessage> {
   const response = waitForRuntimeMessage(
     frame,
@@ -73,7 +74,8 @@ function render(
       type: "render",
       revision: input.revision,
       source: input.source,
-      colorScheme: "dark",
+      colorScheme: input.colorScheme ?? "dark",
+      snapshot: input.snapshot,
       interactive: false,
     },
     "*",
@@ -88,6 +90,83 @@ afterEach(() => {
 });
 
 describe("Mermaid sandbox runtime", () => {
+  it("returns independent PNG previews from a single frame only on request", async () => {
+    const frame = await mountRuntime();
+    const source = "flowchart LR\n A[输入] --> B[输出]";
+    const first = await render(frame, { revision: 1, source, snapshot: true });
+    const second = await render(frame, {
+      revision: 2,
+      source: "graph TD\n C((3)) --- D((4))",
+      snapshot: true,
+    });
+    if (first.type !== "rendered" || second.type !== "rendered") throw new Error("Preview failed");
+    expect(first.preview).toMatch(/^data:image\/png;base64,/);
+    expect(second.preview).toMatch(/^data:image\/png;base64,/);
+    expect(first.preview).not.toEqual(second.preview);
+    const image = new Image();
+    image.src = first.preview!;
+    await image.decode();
+    expect(image.naturalWidth).toBe(first.width * 2);
+    const original = await render(frame, { revision: 3, source });
+    expect(original).not.toHaveProperty("preview");
+    expect(renderedSize(original)).toEqual(renderedSize(first));
+  });
+
+  it("fits tall flowcharts to the column and preserves card and label geometry", async () => {
+    const frame = await mountRuntime({ width: 720, height: 240 }, { allowSameOrigin: true });
+    const source = [
+      "flowchart TD",
+      " A[取指] --> B[译码] --> C[重命名] --> D{就绪？}",
+      " D -->|是| E[发射] --> F[写回] --> G[提交]",
+      " style E fill:#fef3c7,stroke:#d97706",
+    ].join("\n");
+    const size = renderedSize(await render(frame, { revision: 1, source, colorScheme: "light" }));
+    expect(size.height).toBeGreaterThan(480);
+    const style = getDiagramPreviewStyle(size);
+    expect(style.maxHeight).toBe(size.height);
+    expect(style.aspectRatio).toBeCloseTo(size.width / size.height);
+    frame.style.height = `${size.height}px`;
+    const svg = frame.contentDocument!.querySelector<SVGSVGElement>("#diagram svg")!;
+    expect(svg.querySelectorAll(".node")).toHaveLength(7);
+    expect(svg.querySelectorAll(".flowchart-link")).toHaveLength(6);
+    const card = svg.querySelector<SVGRectElement>(".node > rect")!;
+    expect(card.getBBox().height).toBeGreaterThanOrEqual(60);
+    expect(getComputedStyle(card).rx).toBe("16px");
+    expect(getComputedStyle(svg.querySelector(".node text")!).fontWeight).toBe("600");
+    expect(getComputedStyle(svg.querySelector(".node text")!).fontSize).toBe("14px");
+    expect(getComputedStyle(svg.querySelector(".edgeLabels text")!).fontSize).toBe("13px");
+    expect(svg.querySelector(".paseo-decision > rect")).not.toBeNull();
+    expect(svg.querySelector('marker[id$="pointEnd"] path')?.getAttribute("style")).toContain(
+      "fill: none",
+    );
+    expect(getComputedStyle(svg.querySelector('[id*="-flowchart-E-"] > rect')!).fill).toBe(
+      "rgb(254, 243, 199)",
+    );
+    expect(svg.getScreenCTM()?.a).toBeCloseTo(1, 2);
+
+    await render(frame, { revision: 2, source });
+    const dark = frame.contentDocument!.querySelector('#diagram [id*="-flowchart-E-"] > rect')!;
+    expect(getComputedStyle(dark).fill).not.toBe("rgb(254, 243, 199)");
+    const sequence = "sequenceDiagram\nA->>B: next";
+    await render(frame, { revision: 3, source: sequence });
+    expect(
+      frame.contentDocument!.querySelector('#diagram svg[aria-roledescription="sequence"]'),
+    ).not.toBeNull();
+  });
+
+  it("routes an undirected triangle around its middle vertex and keeps isolated vertices", async () => {
+    const frame = await mountRuntime({ width: 360, height: 250 }, { allowSameOrigin: true });
+    const source = "graph LR\n A((1)) --- B((2)) --- C((3))\n A --- C\n D((4)) --- E((5))\n F((6))";
+    const size = renderedSize(await render(frame, { revision: 1, source }));
+    const svg = frame.contentDocument!.querySelector("#diagram svg")!;
+    expect(svg.querySelectorAll(".node > circle")).toHaveLength(6);
+    expect(svg.querySelectorAll(".flowchart-link")).toHaveLength(4);
+    const bypass = svg.querySelector<SVGPathElement>('[data-id="L_A_C_0"]')!;
+    expect(bypass.getAttribute("d")).toContain("Q");
+    expect(bypass.getBBox().height).toBeGreaterThan(16);
+    expect(getDiagramPreviewStyle(size).maxHeight).toBe(size.height);
+  });
+
   it("renders successive valid streaming prefixes and reports an invalid prefix", async () => {
     const frame = await mountRuntime();
     const firstSource = "flowchart TD\nA --> B";

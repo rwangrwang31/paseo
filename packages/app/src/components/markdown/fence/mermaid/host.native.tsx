@@ -1,6 +1,9 @@
 import { Modal } from "@/components/ui/modal";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  ActivityIndicator,
+  Dimensions,
+  Image,
   Pressable,
   StyleSheet as RNStyleSheet,
   ScrollView,
@@ -24,10 +27,13 @@ import {
   parseMermaidRuntimeMessage,
   serializeMermaidRuntimeRenderMessage,
   type MermaidRuntimeRenderMessage,
+  type MermaidRuntimeMessage,
 } from "./runtime/messages";
 import { MermaidRuntimeRequestDriver } from "./runtime/request-driver";
 import { useMermaidRenderModel } from "./use-render-model";
-import { getDiagramBoxStyle } from "./presentation";
+import { getDiagramPreviewStyle } from "./presentation";
+import { previews, previewKey, type DiagramPreview } from "./preview-queue";
+import { containsUnsafeMermaidSource } from "./source-policy";
 
 interface MermaidFenceHostImplProps extends MarkdownFenceRendererProps {
   colorScheme?: "light" | "dark";
@@ -35,18 +41,13 @@ interface MermaidFenceHostImplProps extends MarkdownFenceRendererProps {
 
 const WEBVIEW_SOURCE = { html: mermaidRuntimeHtml };
 const WEBVIEW_ORIGIN_WHITELIST = ["*"];
-const MAX_PREVIEW_HEIGHT = 480;
 
 interface MermaidWebViewProps {
   request: MermaidRenderRequest | null;
   interactive: boolean;
-  onRendered: (message: {
-    revision: number;
-    source: string;
-    colorScheme: "light" | "dark";
-    height: number;
-    width: number;
-  }) => void;
+  onRendered: (message: Extract<MermaidRuntimeMessage, { type: "rendered" }>) => void;
+  snapshot?: boolean;
+  onLost?: () => void;
   onRenderFailed: (revision: number) => void;
   style?: ViewStyle;
 }
@@ -54,6 +55,8 @@ interface MermaidWebViewProps {
 function MermaidWebView({
   request,
   interactive,
+  snapshot,
+  onLost,
   onRendered,
   onRenderFailed,
   style,
@@ -73,13 +76,14 @@ function MermaidWebView({
         source: current.source,
         colorScheme: current.colorScheme,
         interactive,
+        snapshot,
       };
       const payload = serializeMermaidRuntimeRenderMessage(message);
       webViewRef.current.injectJavaScript(
         `window.__PASEO_MERMAID_RUNTIME_RECEIVE__ && window.__PASEO_MERMAID_RUNTIME_RECEIVE__(${payload}); true;`,
       );
     },
-    [interactive],
+    [interactive, snapshot],
   );
 
   useEffect(() => {
@@ -124,6 +128,8 @@ function MermaidWebView({
       originWhitelist={WEBVIEW_ORIGIN_WHITELIST}
       style={[webViewStyles.webView, style]}
       onMessage={handleMessage}
+      onRenderProcessGone={onLost}
+      onContentProcessDidTerminate={onLost}
       onShouldStartLoadWithRequest={handleShouldStartLoad}
       scrollEnabled={interactive}
       bounces={false}
@@ -137,7 +143,53 @@ function MermaidWebView({
 
 const webViewStyles = RNStyleSheet.create({
   webView: { backgroundColor: "transparent" },
+  worker: { position: "absolute", left: 0, right: 0, top: 0, height: 240, opacity: 0 },
 });
+
+function failPreview(revision: number) {
+  previews.finish({ type: "renderError", revision });
+}
+
+// One lazy, isolated renderer survives a tab switch. Never mount a WebView per history fence.
+export function MermaidPreviewWorker() {
+  const request = useSyncExternalStore(previews.subscribe, previews.getRequest);
+  const [warm, setWarm] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  const reset = useCallback(() => {
+    setGeneration((n) => n + 1);
+    if (request) failPreview(request.revision);
+  }, [request]);
+  useEffect(() => {
+    if (request) {
+      setWarm(true);
+      const watchdog = setTimeout(reset, 15000);
+      return () => clearTimeout(watchdog);
+    }
+    if (warm) {
+      const release = setTimeout(() => setWarm(false), 30000);
+      return () => clearTimeout(release);
+    }
+  }, [request, reset, warm]);
+  if (!request && !warm) return null;
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={webViewStyles.worker}
+    >
+      <MermaidWebView
+        key={generation}
+        request={request}
+        snapshot
+        interactive={false}
+        onRendered={previews.finish}
+        onRenderFailed={failPreview}
+        onLost={reset}
+      />
+    </View>
+  );
+}
 
 interface MermaidDiagramViewerProps {
   code: string;
@@ -280,7 +332,7 @@ const viewerStyles = StyleSheet.create((theme) => ({
   },
 }));
 
-function MermaidFenceHostImpl({
+function LiveDiagram({
   code,
   phase,
   inheritedStyles,
@@ -319,16 +371,9 @@ function MermaidFenceHostImpl({
   const canShowDiagram = visible !== null && hasRuntimeContent;
   const previewInnerStyle = useMemo<ViewStyle>(
     () =>
-      canShowDiagram && visible
-        ? {
-            width: "100%",
-            aspectRatio: Math.max(visible.width, 1) / Math.max(visible.height, 1),
-            maxHeight: Math.min(visible.height, MAX_PREVIEW_HEIGHT),
-          }
-        : previewStyles.measuringInner,
+      canShowDiagram && visible ? getDiagramPreviewStyle(visible) : previewStyles.measuringInner,
     [canShowDiagram, visible],
   );
-  const diagramBoxStyle = getDiagramBoxStyle(textStyle);
 
   return (
     <>
@@ -345,11 +390,7 @@ function MermaidFenceHostImpl({
         disabled={!canShowDiagram}
         accessibilityRole={canShowDiagram ? "imagebutton" : undefined}
         accessibilityLabel={t("message.diagram.diagram")}
-        style={
-          canShowDiagram
-            ? [diagramBoxStyle, previewStyles.preview]
-            : [diagramBoxStyle, previewStyles.measuring]
-        }
+        style={canShowDiagram ? previewStyles.preview : previewStyles.measuring}
       >
         <View style={previewInnerStyle} pointerEvents="none">
           <MermaidWebView
@@ -382,8 +423,102 @@ const previewStyles = RNStyleSheet.create({
     pointerEvents: "none",
   },
   measuringInner: { height: 240 },
-  preview: { overflow: "hidden" },
+  loading: { height: 200, width: "100%", alignItems: "center", justifyContent: "center" },
+  preview: { overflow: "hidden", alignItems: "center" },
 });
+
+function CompletedDiagram(props: MermaidFenceHostImplProps) {
+  const { code, colorScheme = "dark", inheritedStyles, textStyle } = props;
+  const { t } = useTranslation();
+  const ref = useRef<View>(null);
+  const [result, setResult] = useState<DiagramPreview | "unsupported" | "invalid" | undefined>(() =>
+    previews.read(previewKey(code, colorScheme)),
+  );
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const openViewer = useCallback(() => setViewerOpen(true), []);
+  const closeViewer = useCallback(() => setViewerOpen(false), []);
+  const onImageError = useCallback(() => setResult("unsupported"), []);
+  const imageSource = useMemo(
+    () => (typeof result === "object" ? { uri: result.uri } : undefined),
+    [result],
+  );
+  useEffect(() => {
+    const pending = previews.enqueue(code, colorScheme, setResult);
+    if (!pending) return;
+    let start: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      ref.current?.measureInWindow((_x, y, _width, height) => {
+        const screen = Dimensions.get("window").height;
+        const distance = Math.max(0, -y - height, y - screen);
+        pending.prioritize(1 / (distance + 1));
+      });
+      start = requestAnimationFrame(previews.startNext);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (start !== undefined) cancelAnimationFrame(start);
+      pending.cancel();
+    };
+  }, [code, colorScheme]);
+  if (result === "unsupported") return <LiveDiagram {...props} />;
+  if (result === "invalid") {
+    return (
+      <HighlightedCodeBlock
+        code={code}
+        language="mermaid"
+        inheritedStyles={inheritedStyles}
+        textStyle={textStyle}
+      />
+    );
+  }
+  return (
+    <>
+      <Pressable
+        ref={ref}
+        accessibilityRole="imagebutton"
+        accessibilityLabel={t("message.diagram.diagram")}
+        onPress={openViewer}
+        style={result ? getDiagramPreviewStyle(result) : previewStyles.loading}
+      >
+        {result ? (
+          <Image
+            source={imageSource}
+            style={RNStyleSheet.absoluteFill}
+            resizeMode="contain"
+            fadeDuration={0}
+            onError={onImageError}
+          />
+        ) : (
+          <ActivityIndicator />
+        )}
+      </Pressable>
+      {viewerOpen ? (
+        <MermaidDiagramViewer
+          code={code}
+          colorScheme={colorScheme}
+          onClose={closeViewer}
+          inheritedStyles={inheritedStyles}
+          textStyle={textStyle}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function MermaidFenceHostImpl(props: MermaidFenceHostImplProps) {
+  if (props.phase !== "complete") return <LiveDiagram {...props} />;
+  if (containsUnsafeMermaidSource(props.code)) {
+    return (
+      <HighlightedCodeBlock
+        code={props.code}
+        language="mermaid"
+        inheritedStyles={props.inheritedStyles}
+        textStyle={props.textStyle}
+      />
+    );
+  }
+  return <CompletedDiagram key={previewKey(props.code, props.colorScheme ?? "dark")} {...props} />;
+}
 
 const mapColorScheme = (theme: Theme) => ({ colorScheme: theme.colorScheme });
 const ThemedMermaidFenceHost = withUnistyles(MermaidFenceHostImpl);

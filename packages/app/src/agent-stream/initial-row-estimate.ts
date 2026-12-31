@@ -84,8 +84,12 @@ export function estimateInitialStreamItemHeight(
 ): number | undefined {
   const textWidth = columnWidth - COLUMN_PADDING;
   switch (item.kind) {
-    case "assistant_message":
-      return ASSISTANT_PADDING + estimateTextHeight(item.text, textWidth);
+    case "assistant_message": {
+      // The line scan stops at 4000dp. Many pending diagrams alone can exceed that.
+      const estimate = estimateTextHeight(item.text, textWidth);
+      const diagrams = item.text.match(/(?:`{3,}|~{3,})[ \t]*mermaid\b/gi)?.length ?? 0;
+      return ASSISTANT_PADDING + Math.max(estimate, diagrams * 200);
+    }
     case "user_message":
       return (
         USER_CHROME_HEIGHT + estimateUserBodyHeight(item.text, textWidth - USER_BUBBLE_PADDING)

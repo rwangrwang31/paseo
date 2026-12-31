@@ -20,6 +20,11 @@ function estimate(item: StreamItem, width = PHONE_WIDTH) {
 }
 
 describe("estimateInitialStreamItemHeight", () => {
+  it("reserves the placeholder height for every diagram in a long answer", () => {
+    const text = "~~~mermaid\ngraph LR\nA --> B\n~~~\n".repeat(29);
+    expect(estimate(assistant(text))).toBeGreaterThanOrEqual(29 * 200);
+  });
+
   it("estimates a one-line message as one line and its chrome", () => {
     expect(estimate(assistant("ok"))).toBe(24 + 21);
     expect(estimate(user("ok"))).toBe(80 + 21);
