@@ -251,10 +251,9 @@ index 629c155..ece5341 100644
      // In order to cancel handlers we activate handler that is hooked to the root view
      jsGestureHandler?.apply {
 diff --git a/node_modules/react-native-gesture-handler/android/src/main/java/com/swmansion/gesturehandler/react/RNGestureHandlerRootView.kt b/node_modules/react-native-gesture-handler/android/src/main/java/com/swmansion/gesturehandler/react/RNGestureHandlerRootView.kt
-index 2801b8a..568a6fc 100644
 --- a/node_modules/react-native-gesture-handler/android/src/main/java/com/swmansion/gesturehandler/react/RNGestureHandlerRootView.kt
 +++ b/node_modules/react-native-gesture-handler/android/src/main/java/com/swmansion/gesturehandler/react/RNGestureHandlerRootView.kt
-@@ -34,14 +34,20 @@ class RNGestureHandlerRootView(context: Context?) : ReactViewGroup(context) {
+@@ -34,18 +34,32 @@
      rootHelper?.tearDown()
    }
  
@@ -262,25 +261,49 @@ index 2801b8a..568a6fc 100644
 -    true
 -  } else {
 -    super.dispatchTouchEvent(event)
--  }
-+  override fun dispatchTouchEvent(event: MotionEvent) =
-+    if (rootViewEnabled && rootHelper!!.dispatchTouchEvent(event, ::dispatchTouchEventToChildren)) {
-+      true
-+    } else {
-+      super.dispatchTouchEvent(event)
++  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
++    val adapted = if (rootViewEnabled) touchEventAdapter?.invoke(this, event) else null
++    val touch = adapted ?: event
++    return try {
++      (rootViewEnabled && rootHelper!!.dispatchTouchEvent(touch, ::dispatchTouchEventToChildren)) ||
++        super.dispatchTouchEvent(touch)
++    } finally {
++      adapted?.recycle()
 +    }
-+
-+  private fun dispatchTouchEventToChildren(event: MotionEvent) = super.dispatchTouchEvent(event)
+   }
  
-   override fun dispatchGenericMotionEvent(ev: MotionEvent) =
+-  override fun dispatchGenericMotionEvent(ev: MotionEvent) =
 -    if (rootViewEnabled && ev.isHoverAction() && rootHelper!!.dispatchTouchEvent(ev)) {
-+    if (rootViewEnabled &&
-+      (ev.isHoverAction() || ev.isButtonAction()) &&
-+      rootHelper!!.dispatchTouchEvent(ev, ::dispatchTouchEventToChildren)
-+    ) {
-       true
-     } else {
+-      true
+-    } else {
++  private fun dispatchTouchEventToChildren(event: MotionEvent) = super.dispatchTouchEvent(event)
++
++  override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
++    val adapted = if (rootViewEnabled) touchEventAdapter?.invoke(this, ev) else null
++    if (adapted != null) {
++      return try {
++        dispatchTouchEvent(adapted)
++      } finally {
++        adapted.recycle()
++      }
++    }
++    return (rootViewEnabled && (ev.isHoverAction() || ev.isButtonAction()) &&
++      rootHelper!!.dispatchTouchEvent(ev, ::dispatchTouchEventToChildren)) ||
        super.dispatchGenericMotionEvent(ev)
+-    }
++  }
+
+   override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+     if (rootViewEnabled) {
+@@ -65,6 +79,8 @@
+   }
+
+   companion object {
++    var touchEventAdapter: ((ViewGroup, MotionEvent) -> MotionEvent?)? = null
++
+     private fun hasGestureHandlerEnabledRootView(viewGroup: ViewGroup): Boolean {
+       UiThreadUtil.assertOnUiThread()
+
 diff --git a/node_modules/react-native-gesture-handler/android/src/test/java/com/swmansion/gesturehandler/core/InterceptedTouchCancelTest.kt b/node_modules/react-native-gesture-handler/android/src/test/java/com/swmansion/gesturehandler/core/InterceptedTouchCancelTest.kt
 new file mode 100644
 index 0000000..2b9b418
