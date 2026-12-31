@@ -80,6 +80,25 @@ function resolve(work, options = {}) {
   return { result, warnings, vendorDir, customRegistryDir: path.join(work, "generated") };
 }
 
+test("Windows checkouts generate the same C query strings as LF checkouts", () => {
+  inTempDir("enriched-md-crlf-", (work) => {
+    const vendorDir = makeVendorDir(work, ["json"]);
+    const generate = (newline) => {
+      const query = ["(string) @string", "(number) @number", ""].join(newline);
+      writeFileSync(path.join(vendorDir, "grammars/json/highlights.scm"), query);
+      const result = spawnSync(process.execPath, [
+        path.join(here, "gen-registry.mjs"),
+        "--vendor-dir", vendorDir,
+        "--languages", "json",
+        "--out", work,
+      ], { encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      return readFileSync(path.join(work, "generated_queries.h"), "utf8");
+    };
+    assert.equal(generate("\r\n"), generate("\n"));
+  });
+});
+
 test("compiles the manifest defaults with their committed registry when there is no app config", () => {
   inTempDir("enriched-md-default-", (work) => {
     const { result, vendorDir } = resolve(work, { appPackageJsonPaths: [path.join(work, "none.json")] });
