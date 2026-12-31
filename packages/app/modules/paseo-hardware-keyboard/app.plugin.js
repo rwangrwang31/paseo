@@ -1,4 +1,4 @@
-const { withAppDelegate } = require("expo/config-plugins");
+const { withAppDelegate, withMainApplication } = require("expo/config-plugins");
 const SCENE_START = "super.scene(scene, willConnectTo: session, options: connectionOptions)";
 
 function configureHardwareKeyboardAppDelegate(source) {
@@ -19,10 +19,20 @@ function configureHardwareKeyboardAppDelegate(source) {
   return "internal import PaseoHardwareKeyboard\n" + source.replace(SCENE_START, installation);
 }
 module.exports = function withHardwareKeyboardWindow(config) {
-  return withAppDelegate(config, (modConfig) => {
+  config = withAppDelegate(config, (modConfig) => {
     modConfig.modResults.contents = configureHardwareKeyboardAppDelegate(
       modConfig.modResults.contents,
     );
+    return modConfig;
+  });
+  return withMainApplication(config, (modConfig) => {
+    const { contents } = modConfig.modResults;
+    const registration = "sh.paseo.keyboard.PaseoModelMouseInput.install()";
+    const start = "super.onCreate()";
+    if (!contents.includes(start)) throw new Error("Could not register Android model mouse input");
+    if (!contents.includes(registration)) {
+      modConfig.modResults.contents = contents.replace(start, `${start}\n    ${registration}`);
+    }
     return modConfig;
   });
 };

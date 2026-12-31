@@ -87,7 +87,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useAndroidHardwareKeyboardSubmit } from "@/hooks/use-android-hardware-keyboard-submit";
 import { useIosHardwareKeyboardSubmit } from "@/hooks/use-ios-hardware-keyboard-submit";
+import type { HardwareKeyboardSubmitKeys } from "@/native/android-hardware-keyboard-submit.types";
 import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
@@ -98,6 +100,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { RenderProfile } from "@/utils/render-profiler";
 import { useComposerHeight } from "./height";
+import { HardwareKeyboardSubmitScope } from "./hardware-keyboard-submit-scope";
 import { ComposerInputPresentation } from "./presentation";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { pasteLinkedClipboardText } from "@/composer/pasted-text";
@@ -122,6 +125,7 @@ import {
   resolveComposerSubmitBehavior,
   resolveComposerSurfacePresentation,
   resolveComposerSurfaceText,
+  resolveHardwareKeyboardSubmitChords,
   resolveMessageInputEnterAction,
   resolveRetainedSelection,
   resolveShouldSubmitOnEnter,
@@ -134,6 +138,8 @@ import {
 
 const DEFAULT_SEND_KEYS: ShortcutKey[][] = [["Enter"]];
 const MOD_ENTER_SEND_KEYS: ShortcutKey[][] = [["mod", "Enter"]];
+
+const shouldHandleKeyPress = supportsConfigurableComposerSendKeys && Platform.OS !== "android";
 
 function resolveSendKeys(sendShortcut: SendShortcut): ShortcutKey[][] {
   return sendShortcut === "mod-enter" ? MOD_ENTER_SEND_KEYS : DEFAULT_SEND_KEYS;
@@ -472,7 +478,17 @@ function SendButtonContent({
   );
 }
 
-interface DesktopKeyPressContext {
+/** A key press in the composer, from the web text area or the Android hardware key source. */
+interface ComposerKeyDown {
+  key: string;
+  shiftKey: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  preventDefault: () => void;
+}
+
+interface ComposerKeyDownContext {
   onKeyPressCallback: ((event: ComposerKeyPressEvent) => boolean) | undefined;
   input: ComposerKeyPressEvent["input"];
   submitOnEnter: boolean;
@@ -486,32 +502,40 @@ interface DesktopKeyPressContext {
   handleDefaultSendAction: () => void;
 }
 
-function handleDesktopKeyPressImpl(
-  event: WebTextInputKeyPressEvent,
-  ctx: DesktopKeyPressContext,
-): void {
-  if (isImeComposingKeyboardEvent(event.nativeEvent)) return;
+function webComposerKeyDown(event: WebTextInputKeyPressEvent): ComposerKeyDown | null {
+  if (isImeComposingKeyboardEvent(event.nativeEvent)) return null;
+  const { key, shiftKey, metaKey, ctrlKey, altKey } = event.nativeEvent;
+  return {
+    key,
+    shiftKey: shiftKey ?? false,
+    metaKey: metaKey ?? false,
+    ctrlKey: ctrlKey ?? false,
+    altKey: altKey ?? false,
+    preventDefault: () => event.preventDefault(),
+  };
+}
 
-  const { shiftKey, metaKey, ctrlKey, altKey } = event.nativeEvent;
+function handleComposerKeyDown(event: ComposerKeyDown, ctx: ComposerKeyDownContext): void {
+  const { shiftKey, metaKey, ctrlKey, altKey } = event;
 
   if (ctx.onKeyPressCallback) {
     const handled = ctx.onKeyPressCallback({
-      key: event.nativeEvent.key,
-      hasModifier: Boolean(shiftKey || metaKey || ctrlKey || altKey),
-      preventDefault: () => event.preventDefault(),
+      key: event.key,
+      hasModifier: shiftKey || metaKey || ctrlKey || altKey,
+      preventDefault: event.preventDefault,
       input: ctx.input,
     });
     if (handled) return;
   }
 
-  if (event.nativeEvent.key !== "Enter") return;
+  if (event.key !== "Enter") return;
 
   const action = resolveMessageInputEnterAction({
     submitOnEnter: ctx.submitOnEnter,
     sendShortcut: ctx.sendShortcut,
-    shiftKey: shiftKey ?? false,
-    metaKey: metaKey ?? false,
-    ctrlKey: ctrlKey ?? false,
+    shiftKey,
+    metaKey,
+    ctrlKey,
     isAgentRunning: ctx.isAgentRunning,
     onQueue: ctx.onQueue,
   });
@@ -799,7 +823,9 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
     );
   }
   return (
-    <View style={[styles.textInputScrollWrapper, props.fullscreen && styles.fullscreenTextSurface]}>
+    <HardwareKeyboardSubmitScope
+      style={[styles.textInputScrollWrapper, props.fullscreen && styles.fullscreenTextSurface]}
+    >
       {!isWeb && props.compact && !props.fullscreen ? (
         <Text
           accessible={false}
@@ -847,7 +873,7 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
           {focusHintLabel}
         </Text>
       ) : null}
-    </View>
+    </HardwareKeyboardSubmitScope>
   );
 }
 
@@ -1941,9 +1967,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     );
 
     const hasHardwareKeyboard = useHardwareKeyboardPresent();
-    const shouldHandleKeyPress = supportsConfigurableComposerSendKeys;
     const shouldSubmitOnEnter = resolveShouldSubmitOnEnter({
-      supportsConfigurableComposerSendKeys,
+      supportsConfigurableComposerSendKeys: shouldHandleKeyPress,
       hasHardwareKeyboard,
       isElectron: getIsElectron(),
     });
@@ -1953,17 +1978,16 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       isWeb,
     );
 
-    const handleDesktopKeyPress = useCallback(
-      (event: WebTextInputKeyPressEvent) => {
-        if (!shouldHandleKeyPress) return;
-        handleDesktopKeyPressImpl(event, {
+    const runComposerKeyDown = useCallback(
+      (event: ComposerKeyDown, submitOnEnter: boolean) => {
+        handleComposerKeyDown(event, {
           onKeyPressCallback,
           input: getComposerInputSnapshot(
             textInputRef.current,
             valueRef.current,
             selectionRef.current,
           ),
-          submitOnEnter: shouldSubmitOnEnter,
+          submitOnEnter,
           sendShortcut,
           isAgentRunning,
           onQueue,
@@ -1975,9 +1999,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         });
       },
       [
-        shouldHandleKeyPress,
         onKeyPressCallback,
-        shouldSubmitOnEnter,
         sendShortcut,
         isAgentRunning,
         onQueue,
@@ -1987,6 +2009,23 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         handleAlternateSendAction,
         handleDefaultSendAction,
       ],
+    );
+
+    const handleDesktopKeyPress = useCallback(
+      (event: WebTextInputKeyPressEvent) => {
+        if (!shouldHandleKeyPress) return;
+        const keyDown = webComposerKeyDown(event);
+        if (keyDown) runComposerKeyDown(keyDown, shouldSubmitOnEnter);
+      },
+      [shouldSubmitOnEnter, runComposerKeyDown],
+    );
+
+    // The Android key source has already taken this press from the text control.
+    const handleHardwareKeyboardSubmit = useCallback(
+      (keys: HardwareKeyboardSubmitKeys) => {
+        runComposerKeyDown({ key: "Enter", ...keys, preventDefault: () => {} }, true);
+      },
+      [runComposerKeyDown],
     );
 
     const primaryActionKind = resolvePrimaryActionKind({
@@ -2012,6 +2051,24 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     useIosHardwareKeyboardSubmit({
       isEnabled: isInputFocused && !isSendButtonDisabled,
       onSubmit: handleDefaultSendAction,
+    });
+    // Return confirms dictation and voice mode owns the composer, so neither takes a send chord.
+    const hardwareKeyboardSubmitChords = useMemo(
+      () =>
+        isInputFocused && !isSendButtonDisabled && !isDictating && !isRealtimeVoiceForCurrentAgent
+          ? resolveHardwareKeyboardSubmitChords(sendShortcut)
+          : [],
+      [
+        isInputFocused,
+        isSendButtonDisabled,
+        isDictating,
+        isRealtimeVoiceForCurrentAgent,
+        sendShortcut,
+      ],
+    );
+    useAndroidHardwareKeyboardSubmit({
+      chords: hardwareKeyboardSubmitChords,
+      onSubmit: handleHardwareKeyboardSubmit,
     });
     const submitAccessibilityLabel = resolveSubmitAccessibilityLabel({
       submitButtonAccessibilityLabel,
@@ -2302,7 +2359,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         disabled,
         isComposerScrollEnabled,
         composerSubmitBehavior,
-        shouldHandleKeyPress,
         handleDesktopKeyPress,
         handleSelectionChange,
         onPasteImages,

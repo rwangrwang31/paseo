@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
   FlatList,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -622,6 +623,7 @@ function ModelBrowserPressable({
   testID,
 }: ModelBrowserPressableProps) {
   const independentScrollGesture = useIndependentScrollGesture();
+  const nativeID = Platform.OS === "android" ? "paseo-model-browser-row" : undefined;
   const [pressed, setPressed] = useState(false);
   // Android's scroll handler must keep the pointer stream until release so a
   // fling survives leaving the short viewport. A simultaneous Tap keeps rows
@@ -678,6 +680,7 @@ function ModelBrowserPressable({
         onPress={handlePress}
         onFocus={handleFocus}
         hitSlop={hitSlop}
+        nativeID={nativeID}
         style={style}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
@@ -699,6 +702,7 @@ function ModelBrowserPressable({
       <View
         ref={rowRef}
         onLayout={onLayout}
+        nativeID={nativeID}
         accessible
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
