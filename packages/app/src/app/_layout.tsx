@@ -75,6 +75,7 @@ import { ProviderSettingsHost } from "@/components/provider-settings-host";
 import { WorkspaceSetupDialog } from "@/components/workspace-setup-dialog";
 import { WorkspaceShortcutTargetsSubscriber } from "@/components/workspace-shortcut-targets-subscriber";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
+import { MermaidPreviewWorker } from "@/components/markdown/fence/mermaid/preview-worker";
 import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
 import { ExternalProtocolPromptSheet } from "@/external-protocol";
@@ -934,6 +935,7 @@ function RootOverlayProviders({ children }: { children: ReactNode }) {
         <BottomSheetModalProvider>
           {children}
           <WindowLayoutActionsHost />
+          <MermaidPreviewWorker />
           <WorkspaceTabCloseErrorToasts />
         </BottomSheetModalProvider>
       </PortalProvider>

@@ -7,9 +7,31 @@ interface Segment {
   source: string;
 }
 
-/** Native enriched-markdown has no fenced-block override. Only diagrams leave its engine. */
+const recent = new Map<string, Segment[]>();
+let chars = 0;
+
+/** Skip a new full Markdown parse when a long, completed answer is remounted. */
 export function splitMermaidFences(markdown: string): Segment[] {
-  if (!/mermaid/i.test(markdown)) return [{ kind: "markdown", id: "0", source: markdown }];
+  if (!/(`{3,}|~{3,})[ \t]*mermaid/i.test(markdown))
+    return [{ kind: "markdown", id: "0", source: markdown }];
+  const cached = recent.get(markdown);
+  if (cached) return cached;
+  const segments = parseSegments(markdown);
+  if (markdown.length >= 1024 && markdown.length <= 128_000) {
+    recent.set(markdown, segments);
+    chars += markdown.length;
+    while (recent.size > 24 || chars > 512_000) {
+      const key = recent.keys().next().value;
+      if (key === undefined) break;
+      chars -= key.length;
+      recent.delete(key);
+    }
+  }
+  return segments;
+}
+
+/** Native enriched-markdown has no fenced-block override. Only diagrams leave its engine. */
+function parseSegments(markdown: string): Segment[] {
   const segments: Segment[] = [];
   const definitions = new Map<string, Definition>();
   let cursor = 0;

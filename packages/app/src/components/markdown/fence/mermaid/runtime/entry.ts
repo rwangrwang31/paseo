@@ -103,6 +103,41 @@ function measureDiagram(host: HTMLElement, svg: SVGSVGElement | null): DiagramSi
   };
 }
 
+// Rasterize only inline native previews. The interactive viewer still owns the vector SVG.
+async function snapshot(svg: SVGSVGElement, size: DiagramSize): Promise<string | undefined> {
+  const { width, height } = size;
+  const scale = Math.min(
+    2,
+    4096 / Math.max(width, height),
+    Math.sqrt(3_000_000 / (width * height)),
+  );
+  const image = new Image();
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  try {
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.style.width = `${canvas.width}px`;
+    clone.style.height = `${canvas.height}px`;
+    clone.style.maxWidth = "none";
+    clone.style.maxHeight = "none";
+    image.src =
+      "data:image/svg+xml;charset=utf-8," +
+      encodeURIComponent(new XMLSerializer().serializeToString(clone));
+    await image.decode();
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const uri = canvas.toDataURL("image/png");
+    return uri.length < 4_000_000 ? uri : undefined;
+  } catch {
+    // An SVG that cannot be drawn to canvas keeps the original WebView presentation.
+    return undefined;
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
 async function render(message: MermaidRuntimeRenderMessage): Promise<void> {
   try {
     const staging = document.getElementById("staging");
@@ -130,8 +165,11 @@ async function render(message: MermaidRuntimeRenderMessage): Promise<void> {
       stretchToFrame(element);
     }
     const size = measureDiagram(host, element);
+    const preview = message.snapshot && element ? await snapshot(element, size) : undefined;
+    if (message.revision !== latestRevision) return;
     sendToHost({
       type: "rendered",
+      ...(preview ? { preview } : {}),
       revision: message.revision,
       source: message.source,
       colorScheme: message.colorScheme,

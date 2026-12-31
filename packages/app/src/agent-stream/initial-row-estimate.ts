@@ -21,7 +21,12 @@ function estimateTextHeight(length: number, min: number, max: number): number {
 export function estimateInitialStreamItemHeight(item: StreamItem): number | undefined {
   switch (item.kind) {
     case "assistant_message":
-      return estimateTextHeight(item.text.length, ASSISTANT_MIN_HEIGHT, ASSISTANT_MAX_HEIGHT);
+      // Each diagram starts as a 200dp placeholder. Underestimating a multi-diagram
+      // reply mounts several older long answers while the list is still settling.
+      return (
+        estimateTextHeight(item.text.length, ASSISTANT_MIN_HEIGHT, ASSISTANT_MAX_HEIGHT) +
+        (item.text.match(/(?:`{3,}|~{3,})[ \t]*mermaid\b/gi)?.length ?? 0) * 200
+      );
     case "user_message":
       return estimateTextHeight(item.text.length, USER_MIN_HEIGHT, USER_MAX_HEIGHT);
     case "turn_summary":

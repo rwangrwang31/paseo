@@ -60,7 +60,7 @@ function renderedSize(message: MermaidRuntimeMessage): { height: number; width: 
 
 function render(
   frame: HTMLIFrameElement,
-  input: { revision: number; source: string; colorScheme?: "dark" | "light" },
+  input: { revision: number; source: string; colorScheme?: "dark" | "light"; snapshot?: boolean },
 ): Promise<MermaidRuntimeMessage> {
   const response = waitForRuntimeMessage(
     frame,
@@ -75,6 +75,7 @@ function render(
       revision: input.revision,
       source: input.source,
       colorScheme: input.colorScheme ?? "dark",
+      snapshot: input.snapshot,
       interactive: false,
     },
     "*",
@@ -89,6 +90,28 @@ afterEach(() => {
 });
 
 describe("Mermaid sandbox runtime", () => {
+  it("returns independent PNG previews from a single frame only on request", async () => {
+    const frame = await mountRuntime();
+    const source = "flowchart LR\n A[输入] --> B[输出]";
+    const first = await render(frame, { revision: 1, source, snapshot: true });
+    const second = await render(frame, {
+      revision: 2,
+      source: "graph TD\n C((3)) --- D((4))",
+      snapshot: true,
+    });
+    if (first.type !== "rendered" || second.type !== "rendered") throw new Error("Preview failed");
+    expect(first.preview).toMatch(/^data:image\/png;base64,/);
+    expect(second.preview).toMatch(/^data:image\/png;base64,/);
+    expect(first.preview).not.toEqual(second.preview);
+    const image = new Image();
+    image.src = first.preview!;
+    await image.decode();
+    expect(image.naturalWidth).toBe(first.width * 2);
+    const original = await render(frame, { revision: 3, source });
+    expect(original).not.toHaveProperty("preview");
+    expect(renderedSize(original)).toEqual(renderedSize(first));
+  });
+
   it("fits tall flowcharts to the column and preserves card and label geometry", async () => {
     const frame = await mountRuntime({ width: 720, height: 240 }, { allowSameOrigin: true });
     const source = [

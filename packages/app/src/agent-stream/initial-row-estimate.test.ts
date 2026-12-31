@@ -3,6 +3,12 @@ import type { StreamItem } from "@/types/stream";
 import { estimateInitialStreamItemHeight } from "./initial-row-estimate";
 
 describe("estimateInitialStreamItemHeight", () => {
+  it("includes diagram placeholders in the estimate for long replies", () => {
+    const text = "~~~mermaid\ngraph LR\nA --> B\n~~~\n".repeat(29);
+    const item: StreamItem = { kind: "assistant_message", id: "a", text } as StreamItem;
+    expect(estimateInitialStreamItemHeight(item)).toBeGreaterThan(29 * 200);
+  });
+
   it("scales assistant message height by text length within bounds", () => {
     const shortMsg = { kind: "assistant_message", id: "1", text: "ok" } as StreamItem;
     const longMsg = { kind: "assistant_message", id: "2", text: "a".repeat(2500) } as StreamItem;
