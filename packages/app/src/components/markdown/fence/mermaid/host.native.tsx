@@ -27,7 +27,7 @@ import {
 } from "./runtime/messages";
 import { MermaidRuntimeRequestDriver } from "./runtime/request-driver";
 import { useMermaidRenderModel } from "./use-render-model";
-import { getDiagramBoxStyle } from "./presentation";
+import { getDiagramPreviewStyle } from "./presentation";
 
 interface MermaidFenceHostImplProps extends MarkdownFenceRendererProps {
   colorScheme?: "light" | "dark";
@@ -35,7 +35,6 @@ interface MermaidFenceHostImplProps extends MarkdownFenceRendererProps {
 
 const WEBVIEW_SOURCE = { html: mermaidRuntimeHtml };
 const WEBVIEW_ORIGIN_WHITELIST = ["*"];
-const MAX_PREVIEW_HEIGHT = 480;
 
 interface MermaidWebViewProps {
   request: MermaidRenderRequest | null;
@@ -319,16 +318,9 @@ function MermaidFenceHostImpl({
   const canShowDiagram = visible !== null && hasRuntimeContent;
   const previewInnerStyle = useMemo<ViewStyle>(
     () =>
-      canShowDiagram && visible
-        ? {
-            width: "100%",
-            aspectRatio: Math.max(visible.width, 1) / Math.max(visible.height, 1),
-            maxHeight: Math.min(visible.height, MAX_PREVIEW_HEIGHT),
-          }
-        : previewStyles.measuringInner,
+      canShowDiagram && visible ? getDiagramPreviewStyle(visible) : previewStyles.measuringInner,
     [canShowDiagram, visible],
   );
-  const diagramBoxStyle = getDiagramBoxStyle(textStyle);
 
   return (
     <>
@@ -345,11 +337,7 @@ function MermaidFenceHostImpl({
         disabled={!canShowDiagram}
         accessibilityRole={canShowDiagram ? "imagebutton" : undefined}
         accessibilityLabel={t("message.diagram.diagram")}
-        style={
-          canShowDiagram
-            ? [diagramBoxStyle, previewStyles.preview]
-            : [diagramBoxStyle, previewStyles.measuring]
-        }
+        style={canShowDiagram ? previewStyles.preview : previewStyles.measuring}
       >
         <View style={previewInnerStyle} pointerEvents="none">
           <MermaidWebView
@@ -382,7 +370,7 @@ const previewStyles = RNStyleSheet.create({
     pointerEvents: "none",
   },
   measuringInner: { height: 240 },
-  preview: { overflow: "hidden" },
+  preview: { overflow: "hidden", alignItems: "center" },
 });
 
 const mapColorScheme = (theme: Theme) => ({ colorScheme: theme.colorScheme });

@@ -1,4 +1,5 @@
 import mermaid from "mermaid";
+import { adaptDarkFills, diagramLayouts, flowchartConfig } from "./flowchart";
 import {
   parseMermaidRuntimeRenderMessage,
   type MermaidRuntimeMessage,
@@ -21,7 +22,11 @@ function sendToHost(message: MermaidRuntimeMessage): void {
   }
 }
 
-function initializeMermaid(colorScheme: "light" | "dark"): void {
+mermaid.registerLayoutLoaders(diagramLayouts);
+// Initialize the built-in type detectors before the first request.
+mermaid.initialize({ startOnLoad: false });
+
+function initializeMermaid(colorScheme: "light" | "dark", flowchart: boolean): void {
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
@@ -43,6 +48,7 @@ function initializeMermaid(colorScheme: "light" | "dark"): void {
     // A gantt chart takes the width of the element it renders in, which is the oversized staging
     // container. Keep it as wide as this frame, which on native is the message column.
     gantt: { useWidth: document.body.clientWidth },
+    ...(flowchart ? flowchartConfig(colorScheme) : {}),
   });
 }
 
@@ -99,16 +105,16 @@ function measureDiagram(host: HTMLElement, svg: SVGSVGElement | null): DiagramSi
 
 async function render(message: MermaidRuntimeRenderMessage): Promise<void> {
   try {
-    initializeMermaid(message.colorScheme);
     const staging = document.getElementById("staging");
     if (!staging) {
       throw new Error("Missing Mermaid staging container");
     }
-    const { svg } = await mermaid.render(
-      `paseo-mermaid-${message.revision}`,
-      message.source,
-      staging,
-    );
+    const id = `paseo-mermaid-${message.revision}`;
+    const isFlowchart = mermaid
+      .detectType(message.source, { flowchart: { defaultRenderer: "dagre-wrapper" } })
+      .startsWith("flowchart");
+    initializeMermaid(message.colorScheme, isFlowchart);
+    const { svg } = await mermaid.render(id, message.source, staging);
     if (message.revision !== latestRevision) {
       return;
     }
@@ -120,6 +126,7 @@ async function render(message: MermaidRuntimeRenderMessage): Promise<void> {
     host.innerHTML = svg;
     const element = host.querySelector("svg");
     if (element) {
+      if (isFlowchart && message.colorScheme === "dark") adaptDarkFills(element);
       stretchToFrame(element);
     }
     const size = measureDiagram(host, element);
